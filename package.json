@@ -1,0 +1,22 @@
+{
+  "name": "notas-credito-contifico",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Preparación segura de notas de crédito en Contífico desde Excel, sin guardar ni enviar.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "validar": "node src/index.js --solo-validar",
+    "preparar": "node src/index.js",
+    "test": "node --test",
+    "install:browsers": "playwright install chromium"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "playwright": "1.61.0",
+    "read-excel-file": "^9.3.10"
+  }
+}

@@ -1,0 +1,7 @@
+node_modules/
+.env
+.session/
+entrada/*.xlsx
+resultados/*
+!entrada/.gitkeep
+!resultados/.gitkeep
