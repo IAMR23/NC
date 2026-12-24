@@ -3,7 +3,14 @@ const readline = require('readline/promises');
 const { stdin: input, stdout: output } = require('process');
 const { loadConfig } = require('./config');
 const { readCreditNotes } = require('./input-reader');
-const { launchContifico, prepareCreditNote, screenshot, fitPage } = require('./contifico');
+const {
+  launchContifico,
+  navigateToContifico,
+  prepareCreditNote,
+  saveAndSendToSri,
+  screenshot,
+  fitPage
+} = require('./contifico');
 
 async function pauseForReview() {
   if (!input.isTTY) return;
@@ -24,9 +31,10 @@ async function main() {
     .slice(0, config.args.limit);
   if (!selected.length) throw new Error('No hay filas dentro del rango solicitado.');
 
-  console.log(`Excel válido: ${notes.length} relación(es) CLIENTE/FACT.`);
-  console.table(selected.map(({ rowNumber, cliente, factura }) => ({
+  console.log(`Excel válido: ${notes.length} relación(es) CEDULA/CLIENTE/FACT.`);
+  console.table(selected.map(({ rowNumber, cedula, cliente, factura }) => ({
     fila: rowNumber,
+    CEDULA: cedula,
     CLIENTE: cliente,
     FACT: factura
   })));
@@ -36,18 +44,27 @@ async function main() {
   try {
     for (let index = 0; index < selected.length; index += 1) {
       const note = selected[index];
-      const page = index === 0 ? firstPage : await context.newPage();
+      const page = index === 0 || config.args.saveAndSendSri
+        ? firstPage
+        : await context.newPage();
       if (index > 0) {
-        await page.goto(config.contificoUrl, { waitUntil: 'domcontentloaded' });
+        await navigateToContifico(page, config);
         await fitPage(page, config);
       }
-      console.log(`[${index + 1}/${selected.length}] Preparando fila ${note.rowNumber}: ${note.cliente} / ${note.factura}`);
+      console.log(`[${index + 1}/${selected.length}] Preparando fila ${note.rowNumber}: ${note.cedula} / ${note.cliente} / ${note.factura}`);
       try {
         const result = await prepareCreditNote(page, note, config);
-        const file = await screenshot(page, config.outputDir, `nota-credito-fila-${note.rowNumber}.png`);
+        let sriResult = null;
+        if (config.args.saveAndSendSri) {
+          console.log('Enviando la nota de crédito al SRI...');
+          sriResult = await saveAndSendToSri(page, config);
+        }
+        const suffix = sriResult ? 'enviada-sri' : 'preparada';
+        const file = await screenshot(page, config.outputDir, `nota-credito-fila-${note.rowNumber}-${suffix}.png`);
         console.log(`OK: ${result.personLabel}`);
         console.log(`Documento: ${result.documentLabel}`);
         console.log(`Tipo: ${result.documentType} | Referencia/Descripción: ${config.noteText}`);
+        if (sriResult) console.log(`Guardar y enviar al SRI ejecutado. URL final: ${sriResult.url}`);
         console.log(`Captura: ${file}`);
       } catch (error) {
         const file = await screenshot(
@@ -58,7 +75,11 @@ async function main() {
         throw new Error(`Fila ${note.rowNumber}: ${error.message}. Captura: ${file}`);
       }
     }
-    console.log('Preparación terminada en la pestaña Cuentas. No se guardó ni se envió ningún documento.');
+    if (config.args.saveAndSendSri) {
+      console.log('Proceso de Guardar y enviar al SRI terminado.');
+    } else {
+      console.log('Preparación terminada en la pestaña Cuentas. No se guardó ni se envió ningún documento.');
+    }
     if (!config.headless && config.pauseAtEnd) await pauseForReview();
   } finally {
     await context.close();

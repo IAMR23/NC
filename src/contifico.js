@@ -9,6 +9,61 @@ const comparable = (value) => clean(value)
   .toUpperCase();
 const digits = (value) => clean(value).replace(/\D/g, '');
 
+const NAME_PARTICLES = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y']);
+
+function nameTokens(value) {
+  return comparable(value)
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => token && !NAME_PARTICLES.has(token) && !/^\d+$/.test(token));
+}
+
+function editDistance(left, right) {
+  const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+    const current = [leftIndex];
+    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+      current[rightIndex] = Math.min(
+        current[rightIndex - 1] + 1,
+        previous[rightIndex] + 1,
+        previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1)
+      );
+    }
+    previous.splice(0, previous.length, ...current);
+  }
+  return previous[right.length];
+}
+
+function tokenLooksLike(expected, actual) {
+  if (expected === actual) return true;
+  if (Math.min(expected.length, actual.length) < 4) return false;
+  const similarity = 1 - editDistance(expected, actual) / Math.max(expected.length, actual.length);
+  return similarity >= 0.8;
+}
+
+function namesLookAlike(expectedName, actualLabel) {
+  const expected = nameTokens(expectedName);
+  const available = nameTokens(actualLabel);
+  if (!expected.length || !available.length) return false;
+  const actualTokenCount = available.length;
+
+  let matches = 0;
+  for (const expectedToken of expected) {
+    const matchIndex = available.findIndex((actualToken) => tokenLooksLike(expectedToken, actualToken));
+    if (matchIndex >= 0) {
+      matches += 1;
+      available.splice(matchIndex, 1);
+    }
+  }
+  const shorterNameLength = Math.min(expected.length, actualTokenCount);
+  return matches >= 2 && matches >= Math.ceil(shorterNameLength * 0.6);
+}
+
+function personMatches(label, note) {
+  const cedula = digits(note.cedula);
+  return Boolean(cedula) && digits(label).includes(cedula);
+}
+
 async function firstVisible(candidates, timeoutMs = 0, pollIntervalMs = 250) {
   const deadline = Date.now() + timeoutMs;
   do {
@@ -42,7 +97,26 @@ async function waitForLogin(page, config) {
   await page.waitForURL((url) => !/\/accounts\/login\//i.test(url.href), {
     timeout: config.loginTimeoutMs
   });
-  await page.goto(config.contificoUrl, { waitUntil: 'domcontentloaded' });
+  await navigateToContifico(page, config);
+}
+
+async function navigateToContifico(page, config, attempts = 2) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await page.goto(config.contificoUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: config.timeoutMs
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        console.warn(`Contífico demoró en cargar. Reintentando navegación (${attempt + 1}/${attempts})...`);
+      }
+    }
+  }
+  throw lastError;
 }
 
 async function fitPage(page, config) {
@@ -61,7 +135,7 @@ async function launchContifico(config) {
   });
   context.setDefaultTimeout(config.timeoutMs);
   const page = context.pages()[0] || await context.newPage();
-  await page.goto(config.contificoUrl, { waitUntil: 'domcontentloaded' });
+  await navigateToContifico(page, config);
   await waitForLogin(page, config);
   await fitPage(page, config);
   return { context, page };
@@ -101,12 +175,11 @@ async function selectCreditNoteType(page) {
 
 async function selectPerson(page, note, config) {
   const input = page.locator('#trpersona input.object-description:visible').first();
-  const expectedClient = comparable(note.cliente);
   const selectedLabel = await selectAutocomplete(
     page,
     input,
-    note.cliente,
-    (label) => comparable(label).includes(expectedClient),
+    note.cedula,
+    (label) => Boolean(clean(label)),
     'Persona',
     config.resultTimeoutMs
   );
@@ -159,6 +232,7 @@ async function prepareCreditNote(page, note, config) {
   const personLabel = await selectPerson(page, note, config);
   if (config.stepDelayMs) await page.waitForTimeout(config.stepDelayMs);
   const documentLabel = await selectRelatedDocument(page, note, config);
+  if (config.accountsLoadDelayMs) await page.waitForTimeout(config.accountsLoadDelayMs);
   await page.locator('#id_referencia').fill(config.noteText);
   await page.locator('#id_descripcion').fill(config.noteText);
   await openAccountsTab(page);
@@ -172,6 +246,38 @@ async function prepareCreditNote(page, note, config) {
   };
 }
 
+async function saveAndSendToSri(page, config) {
+  const button = await firstVisible([
+    page.getByRole('button', { name: /guardar\s+y\s+enviar\s+al\s+sri/i }),
+    page.locator('input[value*="Guardar y enviar al SRI" i]'),
+    page.locator('button, a').filter({ hasText: /guardar\s+y\s+enviar\s+al\s+sri/i })
+  ], config.timeoutMs);
+  if (!button) throw new Error('No se encontró el botón Guardar y enviar al SRI.');
+
+  const documentType = clean(await page.locator('#id_tipo_documento option:checked').innerText());
+  const personId = await page.locator('#id_persona_id').inputValue();
+  const relatedDocumentId = await page.locator('#id_documento_relacionado_id').inputValue();
+  if (!/nota de cr[eé]dito/i.test(documentType) || !personId || !relatedDocumentId) {
+    throw new Error('La nota no está completa; se canceló el envío al SRI.');
+  }
+
+  let dialogMessage = '';
+  const acceptDialog = async (dialog) => {
+    dialogMessage = clean(dialog.message());
+    await dialog.accept();
+  };
+  page.once('dialog', acceptDialog);
+  try {
+    await button.click();
+    await page.waitForLoadState('domcontentloaded', { timeout: config.resultTimeoutMs }).catch(() => {});
+    await page.waitForTimeout(Math.min(config.stepDelayMs || 800, 2000));
+  } finally {
+    page.removeListener('dialog', acceptDialog);
+  }
+
+  return { dialogMessage, url: page.url() };
+}
+
 async function screenshot(page, outputDir, name) {
   fs.mkdirSync(outputDir, { recursive: true });
   const file = path.join(outputDir, name);
@@ -181,10 +287,14 @@ async function screenshot(page, outputDir, name) {
 
 module.exports = {
   launchContifico,
+  navigateToContifico,
   prepareCreditNote,
+  saveAndSendToSri,
   screenshot,
   fitPage,
   firstVisible,
   selectAutocomplete,
-  selectCreditNoteType
+  selectCreditNoteType,
+  personMatches,
+  namesLookAlike
 };

@@ -24,11 +24,17 @@ function parseArgs(argv) {
     const index = argv.indexOf(flag);
     return index >= 0 ? argv[index + 1] : undefined;
   };
+  const fromRow = valueAfter('--desde-fila') === undefined ? 2 : Number(valueAfter('--desde-fila'));
+  const toRow = valueAfter('--hasta-fila') === undefined ? Infinity : Number(valueAfter('--hasta-fila'));
+  const explicitLimit = valueAfter('--limite');
   return {
     validateOnly: args.has('--solo-validar'),
-    limit: valueAfter('--limite') === undefined ? 1 : Number(valueAfter('--limite')),
-    fromRow: valueAfter('--desde-fila') === undefined ? 2 : Number(valueAfter('--desde-fila')),
-    toRow: valueAfter('--hasta-fila') === undefined ? Infinity : Number(valueAfter('--hasta-fila')),
+    saveAndSendSri: args.has('--guardar-enviar-sri'),
+    limit: explicitLimit === undefined
+      ? (Number.isFinite(toRow) ? toRow - fromRow + 1 : 1)
+      : Number(explicitLimit),
+    fromRow,
+    toRow,
     inputOverride: valueAfter('--archivo')
   };
 }
@@ -70,10 +76,11 @@ function loadConfig(argv = process.argv.slice(2)) {
     outputDir: path.resolve(rootDir, 'resultados'),
     headless: booleanEnv('HEADLESS', false),
     pauseAtEnd: booleanEnv('PAUSAR_AL_FINAL', true),
-    timeoutMs: numberEnv('TIMEOUT_MS', 60000),
+    timeoutMs: numberEnv('TIMEOUT_MS', 120000),
     loginTimeoutMs: numberEnv('LOGIN_TIMEOUT_MS', 300000),
     resultTimeoutMs: numberEnv('RESULT_TIMEOUT_MS', 90000),
     stepDelayMs: numberEnv('STEP_DELAY_MS', 800),
+    accountsLoadDelayMs: numberEnv('CUENTAS_LOAD_DELAY_MS', 3000),
     pageZoom: numberEnv('PAGE_ZOOM', 0.8),
     loginEmail: process.env.CONTIFICO_EMAIL?.trim() || '',
     loginPassword: process.env.CONTIFICO_PASSWORD || '',

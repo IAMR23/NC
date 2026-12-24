@@ -13,3 +13,13 @@ test('parseArgs acepta un rango inclusivo de filas y un límite', () => {
   assert.equal(args.toRow, 100);
   assert.equal(args.limit, 5);
 });
+
+test('un rango explícito procesa todas sus filas sin exigir --limite', () => {
+  const args = parseArgs(['--desde-fila', '7', '--hasta-fila', '10']);
+  assert.equal(args.limit, 4);
+});
+
+test('el envío al SRI requiere una bandera explícita', () => {
+  assert.equal(parseArgs([]).saveAndSendSri, false);
+  assert.equal(parseArgs(['--guardar-enviar-sri']).saveAndSendSri, true);
+});

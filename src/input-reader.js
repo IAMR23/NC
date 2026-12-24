@@ -3,6 +3,7 @@ const path = require('path');
 const { readSheet } = require('read-excel-file/node');
 
 const HEADER_ALIASES = {
+  cedula: ['CEDULA', 'CÉDULA', 'IDENTIFICACION', 'IDENTIFICACIÓN', 'RUC', 'CI'],
   cliente: ['CLIENTE', 'NOMBRE', 'PERSONA'],
   factura: ['FACT', 'FACTURA', 'NRO FACTURA', 'NUMERO FACTURA', 'NÚMERO FACTURA']
 };
@@ -41,10 +42,10 @@ function rowsToCreditNotes(rows) {
   const headerIndex = rows.slice(0, 25).findIndex((row) => {
     if (!Array.isArray(row)) return false;
     const columns = findColumns(row);
-    return columns.cliente >= 0 && columns.factura >= 0;
+    return columns.cedula >= 0 && columns.cliente >= 0 && columns.factura >= 0;
   });
   if (headerIndex < 0) {
-    throw new Error('No se encontró una fila de encabezados con CLIENTE y FACT.');
+    throw new Error('No se encontró una fila de encabezados con CEDULA, CLIENTE y FACT.');
   }
 
   const columns = findColumns(rows[headerIndex]);
@@ -52,25 +53,29 @@ function rowsToCreditNotes(rows) {
   const seen = new Map();
   for (let index = headerIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
+    const rawCedula = row?.[columns.cedula];
     const rawClient = row?.[columns.cliente];
     const rawInvoice = row?.[columns.factura];
     if (
+      (rawCedula === null || rawCedula === undefined || String(rawCedula).trim() === '') &&
       (rawClient === null || rawClient === undefined || String(rawClient).trim() === '') &&
       (rawInvoice === null || rawInvoice === undefined || String(rawInvoice).trim() === '')
     ) continue;
 
     const rowNumber = index + 1;
+    const cedula = String(rawCedula ?? '').replace(/\D/g, '');
+    if (!cedula) throw new Error(`Fila ${rowNumber}: CEDULA está vacía o no es válida.`);
     const cliente = String(rawClient ?? '').replace(/\s+/g, ' ').trim();
     if (!cliente) throw new Error(`Fila ${rowNumber}: CLIENTE está vacío.`);
     const factura = normalizeInvoiceNumber(rawInvoice, rowNumber);
-    const key = `${normalizeHeader(cliente)}|${factura}`;
+    const key = `${cedula}|${normalizeHeader(cliente)}|${factura}`;
     if (seen.has(key)) {
       throw new Error(
         `Relación CLIENTE/FACT duplicada en las filas ${seen.get(key)} y ${rowNumber}: ${cliente} / ${factura}.`
       );
     }
     seen.set(key, rowNumber);
-    notes.push({ rowNumber, cliente, factura });
+    notes.push({ rowNumber, cedula, cliente, factura });
   }
   if (!notes.length) throw new Error('El Excel no contiene relaciones CLIENTE/FACT.');
   return notes;

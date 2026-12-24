@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "validar": "node src/index.js --solo-validar",
     "preparar": "node src/index.js",
+    "enviar-sri": "node src/index.js --guardar-enviar-sri",
     "test": "node --test",
     "install:browsers": "playwright install chromium"
   },
