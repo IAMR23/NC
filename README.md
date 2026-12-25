@@ -38,7 +38,7 @@ npm run preparar -- --desde-fila 4 --hasta-fila 4
 Preparar una fila y pulsar **Guardar y enviar al SRI**:
 
 ```powershell
-npm run enviar-sri -- --desde-fila 4 --hasta-fila 1903
+npm run enviar-sri -- --desde-fila 690 --hasta-fila 1903
 ```
 
 Este comando genera el documento y lo envía al SRI. Si no se indica una fila, procesa solamente la primera fila de datos.
